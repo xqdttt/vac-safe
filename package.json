@@ -1,0 +1,20 @@
+{
+  "name": "vac-safe",
+  "private": true,
+  "version": "1.0.0",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "postinstall": "npm run prisma:generate",
+    "build": "npm run build --workspaces --if-present",
+    "prisma:generate": "npm run generate --workspace=@vac-safe/core",
+    "prisma:migrate": "npm run migrate --workspace=@vac-safe/core",
+    "dev:tickets": "npm run dev --workspace=@vac-safe/tickets-bot",
+    "start:tickets": "npm run start --workspace=@vac-safe/tickets-bot"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

@@ -1,0 +1,310 @@
+// VAC Safe Community — Shared Prisma Schema
+// Used by all 5 bots: Tickets, Giveaways, Announcements, System, Vouch
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// CORE / SHARED
+// ---------------------------------------------------------------------------
+
+model Guild {
+  id        String   @id // Discord guild ID
+  name      String?
+  ownerId   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // theme overrides (falls back to global VAC Safe purple/blue if null)
+  colorPrimary   String?
+  colorSecondary String?
+  footerText     String?
+
+  // feature toggles
+  ticketsEnabled       Boolean @default(true)
+  moderationEnabled    Boolean @default(true)
+  antiRaidEnabled      Boolean @default(true)
+  antiNukeEnabled      Boolean @default(true)
+  loggingEnabled       Boolean @default(true)
+  giveawaysEnabled     Boolean @default(true)
+  customCommandsEnabled Boolean @default(true)
+  vouchEnabled         Boolean @default(true)
+  announcementsEnabled Boolean @default(true)
+
+  // logging channel routing
+  logChannelId     String?
+  modLogChannelId  String?
+  raidLogChannelId String?
+
+  // ticket panel config / location
+  ticketPanelChannelId     String?
+  ticketPanelMessageId     String?
+  ticketPanelTitle         String?
+  ticketPanelDescription   String? @db.Text
+  ticketPanelImageUrl      String?
+  ticketPanelColor         String?
+  ticketDefaultStaffRoleId String?
+  ticketCreatedMessage     String? @db.Text
+  ticketLogChannelId       String?
+  ticketCustomerRoleId     String?
+  ticketThankYouMessage    String? @db.Text
+
+  users             GuildUser[]
+  ticketCategories  TicketCategory[]
+  tickets           Ticket[]
+  customCommands    CustomCommand[]
+  logs              Log[]
+  warnings          Warning[]
+  giveaways         Giveaway[]
+  permissions       Permission[]
+  antiRaidEvents    AntiRaidEvent[]
+  messageTemplates  MessageTemplate[]
+  vouches           Vouch[]
+
+  @@map("guilds")
+}
+
+// Per-guild user record (separate from global User identity)
+model GuildUser {
+  id      String @id @default(cuid())
+  guildId String
+  userId  String
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([guildId, userId])
+  @@map("guild_users")
+}
+
+model Permission {
+  id        String   @id @default(cuid())
+  guildId   String
+  targetId  String // user ID or role ID
+  targetType PermissionTargetType
+  level     PermissionLevel
+  module    String? // null = applies to all modules
+  createdAt DateTime @default(now())
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@unique([guildId, targetId, module])
+  @@map("permissions")
+}
+
+enum PermissionTargetType {
+  USER
+  ROLE
+}
+
+enum PermissionLevel {
+  BOT_OWNER
+  SERVER_OWNER
+  SUPER_ADMIN
+  ADMIN
+  CONFIG_CREATOR
+  STAFF
+  NONE
+}
+
+model Log {
+  id        String   @id @default(cuid())
+  guildId   String
+  type      String // e.g. MESSAGE_DELETE, MEMBER_BAN, TICKET_CLOSE
+  actorId   String?
+  targetId  String?
+  channelId String?
+  reason    String?
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@index([guildId, type])
+  @@map("logs")
+}
+
+model AntiRaidEvent {
+  id        String   @id @default(cuid())
+  guildId   String
+  type      AntiRaidEventType
+  actorId   String?
+  details   Json?
+  actionTaken String?
+  createdAt DateTime @default(now())
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@map("anti_raid_events")
+}
+
+enum AntiRaidEventType {
+  MASS_JOIN
+  BOT_RAID
+  SPAM
+  MENTION_SPAM
+  WEBHOOK_SPAM
+  INVITE_SPAM
+  NUKE_ATTEMPT
+}
+
+model MessageTemplate {
+  id        String   @id @default(cuid())
+  guildId   String
+  key       String // e.g. "ticket_created", "welcome"
+  content   String   @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@unique([guildId, key])
+  @@map("message_templates")
+}
+
+// ---------------------------------------------------------------------------
+// TICKETS
+// ---------------------------------------------------------------------------
+
+model TicketCategory {
+  id              String  @id @default(cuid())
+  guildId         String
+  name            String
+  emoji           String?
+  description     String?
+  staffRoleId     String
+  discordCategoryId String
+  imageUrl        String?
+  position        Int     @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  guild   Guild    @relation(fields: [guildId], references: [id], onDelete: Cascade)
+  tickets Ticket[]
+
+  @@unique([guildId, name])
+  @@map("ticket_categories")
+}
+
+model Ticket {
+  id           String       @id @default(cuid())
+  guildId      String
+  categoryId   String?
+  channelId    String       @unique
+  creatorId    String
+  claimedById  String?
+  status       TicketStatus @default(OPEN)
+  transcriptUrl String?
+  createdAt    DateTime     @default(now())
+  closedAt     DateTime?
+
+  guild    Guild           @relation(fields: [guildId], references: [id], onDelete: Cascade)
+  category TicketCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([guildId, status])
+  @@map("tickets")
+}
+
+enum TicketStatus {
+  OPEN
+  CLAIMED
+  CLOSED
+}
+
+// ---------------------------------------------------------------------------
+// MODERATION
+// ---------------------------------------------------------------------------
+
+model Warning {
+  id        String   @id @default(cuid())
+  guildId   String
+  userId    String
+  moderatorId String
+  reason    String
+  createdAt DateTime @default(now())
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@index([guildId, userId])
+  @@map("warnings")
+}
+
+// ---------------------------------------------------------------------------
+// GIVEAWAYS
+// ---------------------------------------------------------------------------
+
+model Giveaway {
+  id          String         @id @default(cuid())
+  guildId     String
+  channelId   String
+  messageId   String?        @unique
+  prize       String
+  winnerCount Int            @default(1)
+  hostId      String
+  endsAt      DateTime
+  ended       Boolean        @default(false)
+  entries     GiveawayEntry[]
+  createdAt   DateTime       @default(now())
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@map("giveaways")
+}
+
+model GiveawayEntry {
+  id         String   @id @default(cuid())
+  giveawayId String
+  userId     String
+  createdAt  DateTime @default(now())
+
+  giveaway Giveaway @relation(fields: [giveawayId], references: [id], onDelete: Cascade)
+
+  @@unique([giveawayId, userId])
+  @@map("giveaway_entries")
+}
+
+// ---------------------------------------------------------------------------
+// CUSTOM COMMANDS
+// ---------------------------------------------------------------------------
+
+model CustomCommand {
+  id        String   @id @default(cuid())
+  guildId   String
+  name      String
+  response  String   @db.Text
+  createdBy String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@unique([guildId, name])
+  @@map("custom_commands")
+}
+
+// ---------------------------------------------------------------------------
+// VOUCH
+// ---------------------------------------------------------------------------
+
+model Vouch {
+  id         String   @id @default(cuid())
+  guildId    String
+  voucherId  String // who gave the vouch
+  targetId   String // who received the vouch
+  rating     Int // 1-5
+  message    String?  @db.Text
+  createdAt  DateTime @default(now())
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@index([guildId, targetId])
+  @@index([guildId, voucherId, createdAt])
+  @@map("vouches")
+}
